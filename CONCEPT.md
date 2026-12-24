@@ -4,6 +4,10 @@ A language learning app that runs entirely in the browser and is hosted on GitHu
 You bring texts you want to read. The app remembers which words you know, stays silent
 about those, and helps only with the rest.
 
+**Scope:** a personal app, used mainly on a phone, for many languages, including Italian,
+French, Japanese and Chinese. Claude does the language work, using your own API key, which
+stays on your device.
+
 ## 1. The core idea
 
 Both modes share one thing: **your word list**. Every word has a status, and that status
@@ -52,75 +56,115 @@ words as known. You can skip this as a complete beginner.
 ## 3. Mode 1: Read
 
 **Adding a text.** Paste it or upload a `.txt` file, then pick its language. PDF and EPUB
-come later. Before you start, the app shows how hard the text will be:
+come later. The app shows how hard the text is, based on the pages prepared so far:
 
 ```
- Der kleine Prinz, Kapitel 1                       German
+ Pinocchio, capitolo 1                            Italian
  ███████████████████░░░  86 % known
  412 different words · 41 new · 17 learning
  [ Read ]
 ```
 
-**Reading.** The text is split into pages. Tapping a highlighted word opens a small panel
-without leaving the page:
+**Preparing.** Claude then goes through the text once, page by page, starting with the first
+so you can begin reading while the rest is prepared. The result is saved, so reading
+works offline; only sentence translations need a connection.
+
+**Reading.** Tapping a highlighted word opens a small panel without leaving the page:
 
 ```
- Als ich sechs Jahre alt war, sah ich einmal in einem
- Buch über den [Urwald] ein prächtiges Bild.
-                ‾‾‾‾‾‾               ‾‾‾‾‾‾‾‾‾‾
+ C'era una volta un pezzo di [legno]. Non era un legno
+                              ‾‾‾‾‾
+ di lusso, ma un semplice pezzo da catasta.
+                                   ‾‾‾‾‾‾‾
  ┌──────────────────────────────────────────────┐
- │ der Urwald  (noun)                       🔊  │
- │ jungle, primeval forest                      │
+ │ il legno  (noun)                         🔊  │
+ │ wood                                         │
  │ Added to your words                          │
  │ [ I know this ]  [ Ignore ]  [ Edit meaning ]│
  └──────────────────────────────────────────────┘
 ```
 
-The sentence is saved with the word, so the flashcard can show where you met it.
+The sentence is saved with the word, so the flashcard can show where you met it. The panel
+can also translate the whole sentence on request.
+
+**Japanese and Chinese.** Words you do not know yet show their pronunciation above them
+(furigana or pinyin). Once a word is known, the pronunciation disappears, just like the
+highlight.
 
 ## 4. Mode 2: Practise
 
 A session contains the learning words due today, 20 by default.
 
 - **Front:** the word in the sentence where you found it.
-- **Back:** meaning, base form and audio.
+- **Back:** meaning, base form, pronunciation and audio.
 - **Answer:** *Again*, *Hard*, *Good* or *Easy*. This updates the strength and the next date.
 
 A **word list** screen lets you search, filter by status, see each word's strength, edit
 meanings and change a status. A small summary shows known words, learning words and cards due.
 
-## 5. The two hard problems
+## 5. How Claude is used
 
-### Where do translations come from?
+GitHub Pages has no server, so a key shipped *with the app* would be public. A key that
+*you enter yourself* is different: it is stored only in your browser and sent only to the
+service it belongs to. Claude's API accepts requests directly from web pages.
 
-GitHub Pages only serves files. There is no server, so a secret API key cannot be hidden:
-anything in the app is visible to every visitor.
+### What Claude does
 
-| Option | For | Against |
-|---|---|---|
-| **Dictionary files shipped with the app** | Free, private, works offline | Must be prepared per language pair; gives word meanings, not sentences |
-| Translation built into the browser | Free, handles sentences | Only in some browsers |
-| Online service with the user's own key | Best quality in context | Setup and cost for the user; text leaves the device |
-| Typing the meaning yourself | Always works | Slow |
+1. **Split and identify.** Find the words on a page and the base form of each: *vado* and
+   *andato* belong to *andare*, 読みました belongs to 読む. This matters most for Japanese and
+   Chinese, which have no spaces; the splitter built into browsers makes too many mistakes there.
+2. **Explain, only where needed.** The app compares the base forms with your word list and
+   asks for meaning and pronunciation only for words you do not know and have not looked up
+   before. The better you get, the less there is to request.
+3. **Translate a sentence** when you ask for it.
 
-**Recommendation:** ship dictionary files, with typing as the fallback. Add the other two
-later as optional extras. Wiktionary data is a good source: it covers many languages and
-includes grammar. Its licence requires attribution and sharing under the same terms, so the
-dictionary data keeps that licence separately from the app's code. Files are split into
-small pieces and loaded only as needed.
+Progress is tracked by base form, so all forms of a word count together. Claude can be
+wrong, so meaning, base form and status can all be edited. Every answer is also checked
+against the original text, so that no word is lost or changed.
 
-### When are two words the same word?
+Without a key, the app still works for reading prepared texts, flashcards, and typing in
+meanings yourself.
 
-*geht*, *ging* and *gegangen* all belong to *gehen*. Knowing one should count for the others,
-or the list fills with duplicates. The app **tracks the base form**, using a table of word
-forms built from the dictionary data. A form it cannot resolve is tracked as written, and
-you can link it to a base form by hand.
+### Cost
 
-Known limits of the first version:
+Rough estimate for preparing a new text of 1,000 words with 200 unfamiliar ones, before
+any thinking the model does: about 50 cents with Claude's large model, 25 cents with the
+medium one, and 1 cent with the small one. The model is a setting. Before choosing a default, we
+compare them on the same Japanese and Italian page. The app shows an estimate before
+preparing a long text. API use is billed separately from a Claude subscription.
 
-- Words with several meanings (*Bank*: bench or bank) share one status.
-- Split verbs (*ich rufe dich an* → *anrufen*) are not recognised.
-- Languages written without spaces, such as Chinese and Japanese, are not supported.
+### Keeping the key safe
+
+A key in browser storage is a sensible choice for a personal app, but not a vault: any
+script running on the same web address could read it. Therefore:
+
+- **Use a separate key for this app, with a low spending limit** set in the Claude Console.
+  If it ever leaks, the damage is small and you can revoke it.
+- The app loads no scripts from other sites, and a security policy lets it connect only to
+  the services you use.
+- Uploaded texts are always shown as plain text and never run as web content.
+- Keys are never included in backup files or in the repository.
+- All GitHub Pages projects of one account share the same address and therefore the same
+  storage. Do not publish untrusted code under that account, or give this app its own domain.
+
+If other people use the app later, each enters their own key in the same way.
+
+### Speech
+
+Claude's API returns text, not audio, so speech needs another source. It is built as a
+replaceable part with two stages:
+
+1. **The phone's own voices.** Free and without a key, but quality and languages vary.
+2. **A speech service with your own key.** Stored and protected like the Claude key. Google
+   Cloud Text-to-Speech accepts requests from web pages; others, such as OpenAI and
+   ElevenLabs, still have to be checked. Audio is saved so that repeats cost nothing.
+
+You can play a word, a sentence or the whole page, with the current sentence highlighted.
+
+### Known limits
+
+- Words with several meanings share one status, though the meaning shown fits the sentence.
+- Preparing a text needs a connection and sends that text to Claude.
 
 ## 6. Technical outline
 
@@ -129,9 +173,9 @@ Known limits of the first version:
 | App | TypeScript, Svelte, Vite | Small and fast; builds to plain files |
 | Hosting | GitHub Pages through GitHub Actions | Publishes on every push to `main` |
 | Storage | IndexedDB, in the browser | Holds long texts and large word lists |
-| Splitting words | `Intl.Segmenter` | Built into browsers |
+| Language work | Claude API with the user's own key | Handles many languages in one way, without a dictionary for each |
 | Flashcard timing | FSRS via `ts-fsrs` | Established algorithm that directly estimates recall, our "strength" |
-| Audio | Browser speech output | Free; voices vary by device |
+| Audio | Phone voices first, speech service later | Works at once, can be improved without a rebuild |
 | Offline | Installable web app (PWA) | Read and practise without a connection |
 
 **Data model**
@@ -139,31 +183,35 @@ Known limits of the first version:
 ```
 Language  code, translateInto, startingLevel
 Text      id, language, title, body, currentPage, addedAt
-Word      language + baseForm (unique), status, meaning, note,
+Page      textId, number, words [ { position, length, baseForm } ]
+Word      language + baseForm (unique), status, meaning,
+          pronunciation, note,
           example { sentence, textId }, schedule { due, stability, difficulty }
 Review    wordId, date, answer
+Settings  model, API keys (kept out of backups)
 ```
 
-**Privacy and backup.** Texts and progress stay on the device, with no account. The downside
+**Privacy and backup.** Progress stays on the device, with no account. Texts are sent only to
+Claude, and to a speech service if you add one. The downside of storing everything locally
 is that clearing browser data deletes everything, and browsers may also clear it themselves
-after long inactivity. **Export and import of a backup file therefore belongs in the first
+after long inactivity, iPhones in particular. Adding the app to the home screen reduces that
+risk but does not replace a backup. **Export and import of a backup file therefore belongs in the first
 version.** It is also how you move between devices until sync exists.
 
 ## 7. Plan
 
-1. **First usable version, one language pair:** paste or upload text, reader with word
-   status and lookup, starting level, word list, flashcards, backup, publishing to GitHub Pages.
-2. **Better reading:** more languages, EPUB and PDF, sentence translation, offline install.
-3. **Later, if wanted:** sync between devices, more exercise types (typing, fill the gap),
-   split verbs, suggestions for what to read next.
+1. **First usable version:** entering a Claude key, adding and preparing texts, reader with
+   word status, pronunciation for Japanese and Chinese, starting level, word list,
+   flashcards, phone voices, backup, home screen install, publishing to GitHub Pages.
+   Tested with Italian, French, Japanese and Chinese; other languages can be added by name.
+2. **Speech service** with your own key, reading whole pages aloud.
+3. **Later, if wanted:** EPUB and PDF, sync between devices, more exercise types, opening
+   the app to other people.
 
 The first version succeeds if you can read a real text, practise its words the next day,
 and then see visibly fewer highlights in a second text.
 
 ## 8. Open decisions
 
-1. **Which language pair comes first?** This decides which dictionary to prepare.
-2. **Is it just for you, or for other people too?** The plan works for both, but other users
-   make onboarding, several languages and sync more urgent.
-3. **Phone or computer first?** The assumption here is a phone-first layout that also works
-   on a computer.
+1. **Which language should explanations be in?** Assumed: English, changeable in settings.
+2. **Which Claude model is the default?** To be decided by the comparison in section 5.
