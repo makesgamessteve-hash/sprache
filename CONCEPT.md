@@ -65,9 +65,9 @@ come later. The app shows how hard the text is, based on the pages prepared so f
  [ Read ]
 ```
 
-**Preparing.** Claude then goes through the text once, page by page, starting with the first
-so you can begin reading while the rest is prepared. The result is saved, so reading
-works offline; only sentence translations need a connection.
+**Preparing.** Claude goes through each page once: the page you open, and the next one while
+you read. You only pay for pages you open, and one button prepares the whole text for offline
+reading. The result is saved; only sentence translations need a connection.
 
 **Reading.** Tapping a highlighted word opens a small panel without leaving the page:
 
@@ -200,9 +200,11 @@ version.** It is also how you move between devices until sync exists.
 
 ## 7. Plan
 
-1. **First usable version:** entering a Claude key, adding and preparing texts, reader with
+Status: step 1 is built, except that the models have not been compared yet.
+
+1. **First usable version:** export and import of all data, entering a Claude key, adding and preparing texts, reader with
    word status, pronunciation for Japanese and Chinese, starting level, word list,
-   flashcards, phone voices, backup, home screen install, publishing to GitHub Pages.
+   flashcards, phone voices, home screen install, publishing to GitHub Pages.
    Tested with Italian, French, Japanese and Chinese; other languages can be added by name.
 2. **Speech service** with your own key, reading whole pages aloud.
 3. **Later, if wanted:** EPUB and PDF, sync between devices, more exercise types, opening
@@ -211,7 +213,7 @@ version.** It is also how you move between devices until sync exists.
 The first version succeeds if you can read a real text, practise its words the next day,
 and then see visibly fewer highlights in a second text.
 
-## 8. Open decisions
+## 8. Open decision
 
-1. **Which language should explanations be in?** Assumed: English, changeable in settings.
-2. **Which Claude model is the default?** To be decided by the comparison in section 5.
+**Which Claude model is the default?** Until the comparison in section 5 is done, the app asks
+you to choose. Explanations are in English unless you change this for a language.
