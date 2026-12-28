@@ -77,6 +77,33 @@ export interface Word {
   updatedAt: number
 }
 
+/** What happened to a word. See history.ts for how each change is applied. */
+export type WordChange =
+  | { type: 'snapshot'; word: Word }
+  | { type: 'explained'; display: string; meaning: string; pos: string; reading: string }
+  | { type: 'edited'; fields: Partial<Pick<Word, 'display' | 'meaning' | 'reading'>> }
+  /** `by` says what set the status if it was not a decision about this one word. */
+  | { type: 'status'; status: Status; example?: Example; by?: 'level' | 'page' | 'undo' }
+  | { type: 'answer'; rating: number }
+
+export interface WordEvent {
+  id: string
+  at: number
+  device: string
+  wordId: string
+  lang: string
+  lemma: string
+  change: WordChange
+}
+
+/** Remembers a deleted text, so that an older copy does not bring it back. */
+export interface Deletion {
+  /** Id of the text */
+  id: string
+  at: number
+}
+
+/** Version 1 stored answers only. Kept to read old data and backups. */
 export interface Review {
   id: string
   wordId: string

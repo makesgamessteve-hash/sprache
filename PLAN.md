@@ -38,8 +38,6 @@ import, offline use, phone voices, automatic tests and publishing.
 |---|---|---|
 | Never measured with real Claude answers | Quality and cost are assumptions | 0 |
 | Only simulated phones were tested | iPhone storage, sharing and voices may behave differently | 0 |
-| Only flashcard answers are logged, not status changes | Learning history cannot be rebuilt or merged correctly | 1 |
-| Deleted texts leave no trace | Importing an old backup, or syncing, brings them back | 1 |
 | One status per base form | *Bank* (bench) and *Bank* (bank) count as one word | 2 |
 | Every user needs an API key | Most people will not create one | 5 |
 | Meanings are produced again for every user | The same common words are paid for repeatedly | 5 |
@@ -88,11 +86,11 @@ explain. This also reduces cost.
 **Goal:** nothing gets lost, and later sync does not need a rebuild. Do this early: history
 that is not recorded now cannot be recovered later.
 
-1. **Event log.** Replace `reviews` with `events`: answer given, status changed, meaning edited,
-   text added or deleted, each with a unique id, time and device id. The current state of a word
-   can then be calculated from its events.
-2. **Deletion markers** for texts and languages, respected by import.
-3. **Database version 2** with a tested upgrade from version 1, and backup format 2 that still
+1. **Event log (done).** Every answer, status change, explanation and edit is an event with a
+   unique id, time and device id. A word is always the result of its events (`history.ts`).
+2. **Deletion markers (done)** for texts, respected by import. Languages cannot be deleted yet;
+   they need a marker once they can.
+3. **Database version 2 (done)** with a tested upgrade from version 1, and backup format 2 that still
    reads format 1. Test both with a real export from today's app.
 4. **Persistent storage.** Ask the browser not to clear the data, and show the result in Settings.
 5. **Fewer mistakes.** Undo for flashcard answers and single status changes; a way to correct a
@@ -262,4 +260,4 @@ if the server is down.
 1. Create an API key with a low limit and save it for the measuring script (phase 0).
 2. Collect and check the 12 test pages.
 3. Run the comparison and choose the model.
-4. Meanwhile, start with the event log and deletion markers (phase 1, items 1 to 3).
+4. Meanwhile, continue with phase 1, items 4 to 8. Items 1 to 3 are done.

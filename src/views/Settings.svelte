@@ -1,13 +1,17 @@
 <script lang="ts">
   import KeyForm from '../components/KeyForm.svelte'
   import LanguageForm from '../components/LanguageForm.svelte'
-  import { createBackup, deliverBackup, parseBackup, restoreBackup, type Backup } from '../lib/backup'
+  import { createBackup, deletedHere, deliverBackup, parseBackup, restoreBackup, type Backup } from '../lib/backup'
   import { languageName } from '../lib/languages'
   import { changeSettings, loadAll, notify, store, switchLanguage } from '../lib/store.svelte'
 
   let adding = $state(false)
   let error = $state('')
   let incoming = $state.raw<Backup | undefined>()
+  let deleted = $state(0)
+  let bringBack = $state(false)
+  let importing = $state(false)
+  const wordCount = $derived(new Set(incoming?.events.map((e) => e.wordId)).size)
   // Made in advance: the share sheet only opens directly after a tap.
   let prepared = $state.raw<Backup | undefined>()
   $effect(() => {
@@ -29,7 +33,10 @@
     incoming = undefined
     if (!file) return
     try {
-      incoming = parseBackup(await file.text())
+      const backup = parseBackup(await file.text())
+      deleted = (await deletedHere(backup)).length
+      bringBack = false
+      incoming = backup
     } catch (e) {
       error = (e as Error).message
     }
@@ -37,8 +44,9 @@
   }
   async function restore(mode: 'merge' | 'replace') {
     if (mode === 'replace' && !confirm('Replace everything on this device with the backup? Texts and words that are not in the backup are deleted.')) return
+    importing = true
     try {
-      await restoreBackup(incoming!, mode)
+      await restoreBackup(incoming!, mode, bringBack)
       incoming = undefined
       await loadAll()
       prepared = await createBackup()
@@ -46,6 +54,7 @@
     } catch {
       error = 'The import failed. Nothing was changed.'
     }
+    importing = false
   }
   const date = (t: number) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' })
 </script>
@@ -70,13 +79,19 @@
       <div class="stack tight" role="status">
         <p>
           Backup from {date(incoming.exportedAt)}: {incoming.languages.map((l) => languageName(l.code)).join(', ') || 'no languages'},
-          {incoming.texts.length} texts, {incoming.words.length} words.
+          {incoming.texts.length} texts, {wordCount} words.
         </p>
+        {#if deleted}
+          <label class="check">
+            <input type="checkbox" bind:checked={bringBack} />
+            Also bring back {deleted} {deleted === 1 ? 'text' : 'texts'} I deleted on this device
+          </label>
+        {/if}
         <div class="row">
-          <button class="btn main" onclick={() => restore('merge')}>Add to this device</button>
-          {#if store.language}<button class="btn danger" onclick={() => restore('replace')}>Replace everything</button>{/if}
+          <button class="btn main" disabled={importing} onclick={() => restore('merge')}>{importing ? 'Importing…' : 'Add to this device'}</button>
+          {#if store.language}<button class="btn danger" disabled={importing} onclick={() => restore('replace')}>Replace everything</button>{/if}
         </div>
-        <p class="small soft">If a word or text exists in both, the most recently changed one is kept.</p>
+        <p class="small soft">Adding combines the learning history of both. If a text exists in both, the most recently used one is kept.</p>
       </div>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

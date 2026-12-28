@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { db } from './db'
+import { eventsFromV1, replay } from './history'
 import { LANGUAGES } from './languages'
+import type { Deletion, Language, Page, TextDoc, Word, WordEvent } from './types'
 
 const count = z.number().int().nonnegative()
 const time = z.number().nonnegative()
@@ -32,6 +34,7 @@ const page = z.object({
   ),
   explained: z.boolean(),
 })
+const example = z.object({ sentence: z.string(), surface: z.string(), textId: z.string() })
 const word = z.object({
   id: z.string().min(1),
   lang: z.string(),
@@ -41,7 +44,7 @@ const word = z.object({
   meaning: z.string(),
   pos: z.string(),
   reading: z.string(),
-  example: z.object({ sentence: z.string(), surface: z.string(), textId: z.string() }).optional(),
+  example: example.optional(),
   card: z
     .object({
       due: time, stability: z.number(), difficulty: z.number(), elapsed_days: z.number(),
@@ -54,77 +57,137 @@ const word = z.object({
 })
 const review = z.object({ id: z.string().min(1), wordId: z.string(), at: time, rating: z.number().int().min(1).max(4) })
 
-const backupSchema = z.object({
-  app: z.literal('sprache'),
-  format: z.literal(1),
-  exportedAt: time,
-  languages: z.array(language),
-  texts: z.array(text),
-  pages: z.array(page),
-  words: z.array(word),
-  reviews: z.array(review),
-})
-export type Backup = z.infer<typeof backupSchema>
+const status = z.enum(['new', 'learning', 'known', 'ignored'])
+const change = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('snapshot'), word }),
+  z.object({ type: z.literal('explained'), display: z.string(), meaning: z.string(), pos: z.string(), reading: z.string() }),
+  z.object({
+    type: z.literal('edited'),
+    fields: z.object({ display: z.string().optional(), meaning: z.string().optional(), reading: z.string().optional() }),
+  }),
+  z.object({ type: z.literal('status'), status, example: example.optional(), by: z.enum(['level', 'page', 'undo']).optional() }),
+  z.object({ type: z.literal('answer'), rating: z.number().int().min(1).max(4) }),
+])
+const event = z
+  .object({ id: z.string().min(1), at: time, device: z.string(), wordId: z.string().min(1), lang: z.string(), lemma: z.string(), change })
+  .refine((e) => e.change.type !== 'snapshot' || e.change.word.id === e.wordId, 'snapshot of another word')
+
+const shared = { app: z.literal('sprache'), exportedAt: time, languages: z.array(language), texts: z.array(text), pages: z.array(page) }
+const formats = {
+  1: z.object({ ...shared, format: z.literal(1), words: z.array(word), reviews: z.array(review) }),
+  2: z.object({
+    ...shared,
+    format: z.literal(2),
+    events: z.array(event),
+    deletions: z.array(z.object({ id: z.string().min(1), at: time })),
+  }),
+}
+
+/** Words are not included: they follow from the events. */
+export interface Backup {
+  app: 'sprache'
+  format: 2
+  exportedAt: number
+  languages: Language[]
+  texts: TextDoc[]
+  pages: Page[]
+  events: WordEvent[]
+  deletions: Deletion[]
+}
+
+const STORES = ['languages', 'texts', 'pages', 'words', 'events', 'deletions'] as const
 
 /** Everything except settings and API keys. */
 export async function createBackup(): Promise<Backup> {
-  const tx = (await db()).transaction(['languages', 'texts', 'pages', 'words', 'reviews'])
-  const [languages, texts, pages, words, reviews] = await Promise.all([
+  const tx = (await db()).transaction(STORES)
+  const [languages, texts, pages, events, deletions] = await Promise.all([
     tx.objectStore('languages').getAll(),
     tx.objectStore('texts').getAll(),
     tx.objectStore('pages').getAll(),
-    tx.objectStore('words').getAll(),
-    tx.objectStore('reviews').getAll(),
+    tx.objectStore('events').getAll(),
+    tx.objectStore('deletions').getAll(),
   ])
-  return { app: 'sprache', format: 1, exportedAt: Date.now(), languages, texts, pages, words, reviews }
+  return { app: 'sprache', format: 2, exportedAt: Date.now(), languages, texts, pages, events, deletions }
 }
 
+/** Reads a backup of any version and returns it in the current format. */
 export function parseBackup(json: string): Backup {
-  let data: unknown
+  let data: { app?: unknown; format?: unknown } | null
   try {
     data = JSON.parse(json)
   } catch {
     throw new Error('This file is not a Sprache backup, or it is damaged.')
   }
-  if ((data as Backup | null)?.app !== 'sprache') throw new Error('This file is not a Sprache backup.')
-  if ((data as { format: number }).format > 1) throw new Error('This backup was made by a newer version of the app.')
-  const result = backupSchema.safeParse(data)
+  if (data?.app !== 'sprache') throw new Error('This file is not a Sprache backup.')
+  if (typeof data.format === 'number' && data.format > 2) throw new Error('This backup was made by a newer version of the app.')
+  const result = (data.format === 1 ? formats[1] : formats[2]).safeParse(data)
   if (!result.success) {
     throw new Error(`This backup is damaged (${result.error.issues[0]?.path.join('.')}). Nothing was changed.`)
   }
-  return result.data as Backup
+  if (result.data.format === 2) return result.data as Backup
+  const { words, reviews, ...rest } = result.data
+  return { ...rest, format: 2, events: eventsFromV1(words as Word[], reviews), deletions: [] } as Backup
+}
+
+/** Texts in the backup that were deleted on this device since. */
+export async function deletedHere(backup: Backup): Promise<TextDoc[]> {
+  const mine = new Map((await (await db()).getAll('deletions')).map((x) => [x.id, x.at]))
+  return backup.texts.filter((t) => (mine.get(t.id) ?? -1) >= t.updatedAt)
 }
 
 /**
- * "merge" keeps what is on the device and, where both have the same word or
- * text, the version that was changed last. "replace" removes it first.
+ * "merge" joins both histories: nothing that was learned on either side is
+ * lost. "replace" removes what is on the device first. Texts deleted here stay
+ * deleted when merging, unless `bringBack` is set.
  * Runs in one transaction: it either works completely or changes nothing.
  */
-export async function restoreBackup(backup: Backup, mode: 'merge' | 'replace') {
-  const tx = (await db()).transaction(['languages', 'texts', 'pages', 'words', 'reviews'], 'readwrite')
+export async function restoreBackup(backup: Backup, mode: 'merge' | 'replace', bringBack = false) {
+  const tx = (await db()).transaction(STORES, 'readwrite')
   const store = {
     languages: tx.objectStore('languages'),
     texts: tx.objectStore('texts'),
     pages: tx.objectStore('pages'),
     words: tx.objectStore('words'),
-    reviews: tx.objectStore('reviews'),
+    events: tx.objectStore('events'),
+    deletions: tx.objectStore('deletions'),
   }
   try {
     if (mode === 'replace') for (const s of Object.values(store)) await s.clear()
+
     for (const l of backup.languages) if (!(await store.languages.get(l.code))) await store.languages.put(l)
+
     for (const t of backup.texts) {
       const mine = await store.texts.get(t.id)
-      if (!mine || mine.updatedAt < t.updatedAt) await store.texts.put(t)
+      const deleted = await store.deletions.get(t.id)
+      if (deleted && deleted.at >= t.updatedAt) {
+        // Being newer than the deletion is what keeps the text from now on.
+        if (bringBack) await store.texts.put({ ...t, updatedAt: Math.max(Date.now(), deleted.at + 1) })
+      } else if (!mine || mine.updatedAt < t.updatedAt) await store.texts.put(t)
     }
     for (const p of backup.pages) {
       const mine = await store.pages.get(p.id)
       if (!mine || (!mine.explained && p.explained)) await store.pages.put(p)
     }
-    for (const w of backup.words) {
-      const mine = await store.words.get(w.id)
-      if (!mine || mine.updatedAt < w.updatedAt) await store.words.put(w)
+    for (const x of backup.deletions) {
+      const mine = await store.deletions.get(x.id)
+      if (!mine || mine.at < x.at) await store.deletions.put(x)
     }
-    for (const r of backup.reviews) await store.reviews.put(r)
+    // A deletion counts unless the text was used again afterwards.
+    for (const x of await store.deletions.getAll()) {
+      const mine = await store.texts.get(x.id)
+      if (mine && x.at >= mine.updatedAt) await store.texts.delete(x.id)
+    }
+    const texts = new Set(await store.texts.getAllKeys())
+    for (const p of await store.pages.getAll()) if (!texts.has(p.textId)) await store.pages.delete(p.id)
+
+    const known = new Set(await store.events.getAllKeys())
+    const added = backup.events.filter((e) => !known.has(e.id))
+    // Written together and read back once: one by one takes many seconds for large word lists.
+    // A failed write aborts the transaction, which `tx.done` reports.
+    for (const e of added) store.events.put(e).catch(() => {})
+    const affected = new Map<string, WordEvent[]>(added.map((e) => [e.wordId, []]))
+    for (const e of await store.events.getAll()) affected.get(e.wordId)?.push(e)
+    for (const events of affected.values()) store.words.put(replay(events)!).catch(() => {})
     await tx.done
   } catch (error) {
     try {

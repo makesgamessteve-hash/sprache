@@ -199,6 +199,22 @@ try {
   await second.getByRole('link', { name: 'Pinocchio' }).click()
   await second.getByText('Page 2 of 2').waitFor()
 
+  // A deleted text stays deleted, unless you ask for it
+  await second.getByRole('link', { name: '‹ Texts' }).click()
+  second.on('dialog', (d) => d.accept())
+  await button(second, 'Delete').click()
+  await second.getByText('No texts yet').waitFor()
+  for (const wanted of [false, true]) {
+    await second.getByRole('link', { name: 'Settings', exact: true }).click()
+    await second.getByLabel('Import backup').setInputFiles(file)
+    if (wanted) await second.getByLabel(/Also bring back 1 text/).check()
+    await button(second, 'Add to this device').click()
+    await button(second, 'Add to this device').waitFor({ state: 'detached' })
+    await second.getByRole('link', { name: 'Read' }).click()
+    if (wanted) await second.getByRole('link', { name: 'Pinocchio' }).waitFor()
+    else await second.getByText('No texts yet').waitFor()
+  }
+
   // A rejected key gives a clear message and the text stays readable
   fail = true
   await page.getByRole('link', { name: 'Read' }).click()

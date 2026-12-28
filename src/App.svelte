@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onBlocked } from './lib/db'
   import { dueWords } from './lib/schedule'
   import { loadAll, store } from './lib/store.svelte'
   import AddText from './views/AddText.svelte'
@@ -16,6 +17,8 @@
   const due = $derived(store.ready ? dueWords(store.words.values()).length : 0)
   const setUp = $derived(!!store.language)
 
+  let blocked = $state(false)
+  onBlocked.call = () => (blocked = true)
   loadAll().catch(() => (failed = 'The browser does not allow this page to store data. Private windows often block it.'))
 
   const tabs = [
@@ -31,6 +34,8 @@
 
 {#if failed}
   <main><p class="error">{failed}</p></main>
+{:else if blocked && !store.ready}
+  <main><p>Sprache is being updated. Please close all other tabs and windows with Sprache; it then continues by itself.</p></main>
 {:else if store.ready}
   {#if !setUp && route[0] !== 'settings'}
     <Start />

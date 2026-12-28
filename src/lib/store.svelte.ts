@@ -2,7 +2,6 @@ import { SvelteMap } from 'svelte/reactivity'
 import { analysePage, ClaudeError, explainWords, type Access } from './claude'
 import * as storage from './db'
 import { languageName } from './languages'
-import { newCard, rate } from './schedule'
 import { pageText, placeTokens, sentenceAt, wordId } from './text'
 import type { Example, Language, Page, Settings, Status, TextDoc, Token, Word } from './types'
 
@@ -98,12 +97,11 @@ export async function loadPages(textId: string): Promise<Page[]> {
 
 // --- Words -----------------------------------------------------------------
 
-/** Stores words. They may belong to a language that is no longer the active one. */
-async function putWords(words: Word[]) {
-  const tx = (await storage.db()).transaction('words', 'readwrite')
-  for (const w of words) tx.store.put(w)
-  await tx.done
+/** Records changes. The words may belong to a language that is no longer the active one. */
+async function record(drafts: storage.Draft[]): Promise<Word[]> {
+  const words = await storage.record(drafts)
   for (const w of words) if (w.lang === store.settings.activeLang) store.words.set(w.id, w)
+  return words
 }
 
 export function blankWord(lang: string, lemma: string): Word {
@@ -119,43 +117,40 @@ export function statusOf(token: Token, lang: string): Status {
 }
 
 export async function setStatus(word: Word, status: Status, example?: Example): Promise<Word> {
-  const next: Word = { ...word, status, updatedAt: Date.now() }
-  if (example && !next.example) next.example = example
-  // Starting again after forgetting a word also starts its schedule again.
-  if (status === 'learning' && (word.status !== 'learning' || !word.card)) next.card = newCard()
-  await putWords([next])
-  return next
+  const change = { type: 'status' as const, status, ...(example && !word.example ? { example } : {}) }
+  return (await record([{ word, change }]))[0]!
 }
 
-export async function editWord(word: Word, change: Partial<Word>): Promise<Word> {
-  const next = { ...word, ...change, updatedAt: Date.now() }
-  await putWords([next])
-  return next
+export async function editWord(word: Word, input: { display?: string; meaning?: string; reading?: string }): Promise<Word> {
+  const fields = Object.fromEntries(Object.entries(input).filter(([k, v]) => word[k as keyof Word] !== v))
+  if (!Object.keys(fields).length) return word
+  return (await record([{ word, change: { type: 'edited', fields } }]))[0]!
 }
 
 /** Marks words as known and returns a function that undoes it. */
 export async function markKnown(tokens: Token[], lang: string): Promise<{ count: number; undo: () => void }> {
-  const before = new Map<string, Word>()
+  const open = new Map<string, Word>()
   for (const t of tokens) {
     if (statusOf(t, lang) !== 'new') continue
     const word = store.words.get(wordId(lang, t.l)) ?? blankWord(lang, t.l)
-    before.set(word.id, word)
+    open.set(word.id, word)
   }
-  const now = Date.now()
-  await putWords([...before.values()].map((w) => ({ ...w, status: 'known' as const, updatedAt: now })))
+  const changed = await record([...open.values()].map((word) => ({ word, change: { type: 'status', status: 'known', by: 'page' } })))
   return {
-    count: before.size,
-    undo: () => void putWords([...before.values()].map((w) => ({ ...w, updatedAt: Date.now() }))),
+    count: changed.length,
+    undo: () =>
+      void record(
+        changed.map((word) => ({
+          word,
+          change: { type: 'status', status: 'new', by: 'undo' },
+          when: (stored) => stored?.updatedAt === word.updatedAt,
+        })),
+      ),
   }
 }
 
 export async function reviewWord(word: Word, rating: number): Promise<Word> {
-  const now = Date.now()
-  const { card, known } = rate(word.card ?? newCard(now), rating, now)
-  const next: Word = { ...word, card, status: known ? 'known' : 'learning', updatedAt: now }
-  await putWords([next])
-  await (await storage.db()).put('reviews', { id: crypto.randomUUID(), wordId: word.id, at: now, rating })
-  return next
+  return (await record([{ word, change: { type: 'answer', rating } }]))[0]!
 }
 
 // --- Preparing pages with Claude --------------------------------------------
@@ -193,14 +188,14 @@ async function prepare(text: TextDoc, number: number, again: boolean): Promise<P
     const tokens = placeTokens(content, raw, text.lang)
     await save({ id, textId: text.id, lang: text.lang, number, tokens, explained: false })
     if (language.startLevel) {
-      const easy = new Map<string, Word>()
+      const easy = new Map<string, storage.Draft>()
       for (const r of raw) {
         const lemma = (r.l.trim() || r.s.trim()).normalize('NFC')
         if (lemma === '*' || !r.v || r.v > language.startLevel) continue
         const word = blankWord(text.lang, lemma)
-        if (!(await d.getKey('words', word.id))) easy.set(word.id, { ...word, status: 'known' })
+        easy.set(word.id, { word, change: { type: 'status', status: 'known', by: 'level' }, when: (stored) => !stored })
       }
-      await putWords([...easy.values()])
+      await record([...easy.values()])
     }
   }
 
@@ -223,14 +218,14 @@ async function prepare(text: TextDoc, number: number, again: boolean): Promise<P
 
 async function explain(language: Language, content: string, list: { lemma: string; surface: string }[]) {
   const found = await explainWords(access(), language, content, list)
-  const d = await storage.db()
-  const updates: Word[] = []
-  for (const [lemma, e] of found) {
-    // Read again: the learner may have changed the word in the meantime.
-    const word = (await d.get('words', wordId(language.code, lemma))) ?? blankWord(language.code, lemma)
-    if (!word.meaning) updates.push({ ...word, ...e, updatedAt: Date.now() })
-  }
-  await putWords(updates)
+  await record(
+    [...found].map(([lemma, e]) => ({
+      word: blankWord(language.code, lemma),
+      change: { type: 'explained', ...e },
+      // The learner may have written a meaning in the meantime.
+      when: (stored) => !stored?.meaning,
+    })),
+  )
 }
 
 /** Looks up a single word, for example one that was known and is now forgotten. */

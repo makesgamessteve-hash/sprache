@@ -187,9 +187,13 @@ Page      textId, number, words [ { position, length, baseForm } ]
 Word      language + baseForm (unique), status, meaning,
           pronunciation, note,
           example { sentence, textId }, schedule { due, stability, difficulty }
-Review    wordId, date, answer
+Event     id, date, device, wordId, change (answer, status, explanation, edit)
+Deletion  textId, date
 Settings  model, API keys (kept out of backups)
 ```
+
+Events are only ever added. A word is always the result of applying its events in order, so
+two devices with the same events have the same words.
 
 **Privacy and backup.** Progress stays on the device, with no account. Texts are sent only to
 Claude, and to a speech service if you add one. The downside of storing everything locally
